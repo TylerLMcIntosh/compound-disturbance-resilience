@@ -1,0 +1,9 @@
+Scripts should be run in sequential order. Scripts with the same number can be run a the same time.
+
+Version numbers now correspond to the version of the data extraction script, but that convention was not consistent early in development.
+
+Essential function scripts include:
+- clean_prep_functions_vX.R
+- sunab_aggregate_vcov.R
+- weight_dydid_pipeline_vX.R
+

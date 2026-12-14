@@ -1,0 +1,291 @@
+---
+title: "outcome_compare"
+format: html
+editor: visual
+---
+
+# Compare outcomes
+
+This script compares: - rap_tree - vcf_tree - scitcc_tree
+
+TAKEAWAYS: rap and vcf have the lowest correlation, while correlations involving scitcc_tree are consistently higher.
+
+Correlation stays relatively high post-fire after a small drop.
+
+Using either an average of moving window values or a GAM-fit helps to improve correlation across products quite a bit when seeking estimates (see R^2 comparison between 6-fit and the raw -6 time from fire in first figure).
+
+Post-fire derived recovery data seems to correlate the least well, meaning that outcome variable selection may matter most for this estimation.
+
+
+```{r setupchunk}
+#| echo: true
+#| message: false
+#| warning: false
+#| results: 'hide'
+
+rm(list = ls())
+
+if(!requireNamespace("here", quietly = TRUE)) {
+  install.packages("here")
+}
+library(here)
+
+source(here::here("utils", "functions.R"))
+
+install_load_packages(c(
+  "tidyverse",
+  "arrow",
+  "sf",
+  "scales",
+  "rlang",
+  "grid",
+  "gridExtra",
+  "ggpmisc",
+  "h3jsr",
+  "farver",
+  "glue",
+  "corrplot",
+  "patchwork",
+  "dtplyr",
+  "data.table",
+  "GGally"))
+
+
+
+gdrive_folder <- "GEE_resilience_v9_operational_ss500_ts50000"
+
+dir_figs <- here::here('figs', gdrive_folder, "data_explore")
+dir_derived <- here::here('data', 'derived', gdrive_folder)
+dir_raw <- here::here('data', 'raw')
+dir_manual <- here::here('data', 'manual')
+dir_ensure(c(dir_figs,
+             dir_derived,
+             dir_manual,
+             dir_raw))
+
+seed = 1234
+set.seed(seed)
+
+
+```
+
+# Data
+
+```{r}
+
+n <- 100000
+
+d_l <- open_dataset(here(dir_derived, "parquet_long"), format = "parquet")
+
+d_s <- open_dataset(here(dir_derived, "parquet_short"), format = "parquet")
+
+
+```
+
+
+
+# Assess tree-cover product correlation at different times around fire
+
+We see that correlation among the products actually stays quite high across the products post-fire; correlation only drops in the year-of and year-after fire
+
+
+```{r}
+
+all_ids <- d_s |>
+  filter(fire == 1) |>
+  distinct(pt_id) |>
+  collect() |>
+  pull(pt_id)
+
+# use the seed from setup so the whole script is driven by one value
+set.seed(seed)
+samp_ids <- sample(all_ids, n)
+
+analyze_l <- d_l |>
+  filter(pt_id %in% samp_ids) |>
+  collect() |>
+  setDT()
+
+# pearson r on complete pairs only; returns NA instead of erroring
+# when a year has too few non-missing pairs (e.g. vcf_tree has gaps)
+r_safe <- function(a, b) {
+  ok <- complete.cases(a, b)
+  if (sum(ok) < 3) return(NA_real_)
+  cor(a[ok], b[ok])
+}
+
+# one row per year, one column per comparison, plus pair counts so you can
+# see when an r is based on fewer points
+r_by_year <- analyze_l[
+  year_from_fire_index %between% c(-10, 10),
+  .(
+    rap_vs_vcf      = r_safe(rap_tree, vcf_tree),
+    vcf_vs_scitcc   = r_safe(vcf_tree, scitcc_tree),
+    scitcc_vs_rap   = r_safe(scitcc_tree, rap_tree),
+    n_rap_vcf       = sum(complete.cases(rap_tree, vcf_tree)),
+    n_vcf_scitcc    = sum(complete.cases(vcf_tree, scitcc_tree)),
+    n_scitcc_rap    = sum(complete.cases(scitcc_tree, rap_tree))
+  ),
+  by = year_from_fire_index
+][order(year_from_fire_index)]
+
+# save the wide table
+fwrite(r_by_year, here(dir_derived, "pearson_r_by_year_from_fire.csv"))
+
+# long format for ggplot: one row per year x comparison
+r_long <- melt(
+  r_by_year,
+  id.vars = "year_from_fire_index",
+  measure.vars = c("rap_vs_vcf", "vcf_vs_scitcc", "scitcc_vs_rap"),
+  variable.name = "comparison",
+  value.name = "r"
+)
+
+# nicer legend labels
+r_long[, comparison := factor(
+  comparison,
+  levels = c("rap_vs_vcf", "vcf_vs_scitcc", "scitcc_vs_rap"),
+  labels = c("RAP vs VCF", "VCF vs SCITCC", "SCITCC vs RAP")
+)]
+
+# r can be negative, so only pin the top at 1 and let the bottom go below 0 if needed
+y_min <- min(0, r_long$r, na.rm = TRUE)
+
+p_r <- ggplot(r_long, aes(year_from_fire_index, r, colour = comparison)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60") +  # fire year
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 1.8) +
+  scale_x_continuous(breaks = -10:10) +
+  scale_y_continuous(limits = c(y_min, 1)) +
+  labs(
+    x = "Years from fire",
+    y = "Pearson's r",
+    colour = NULL,
+    title = "Agreement between tree cover products around fire",
+    caption = "Based on 100,000 samples affected by fire"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+p_r
+
+ggsave(here(dir_figs, "pearson_r_by_year_from_fire.png"), p_r, width = 8, height = 5, dpi = 300)
+
+```
+
+# Assess non-fire random samples
+Correlation is highest between scitcc and vcf; correlations involving scitcc are highest in general
+
+scitcc and rap appear to have less of a problem with saturation at high densities
+
+rap appears to potentially be more biased towards lower tree canopy cover values
+
+
+```{r}
+analyze_l2 <- d_l |>
+  filter(fire == 0) |>
+  collect() |>
+  setDT() |>
+  slice_sample(n = n)
+
+p_unburn_compare <- GGally::ggpairs(analyze_l2[, c("rap_tree", "vcf_tree", "scitcc_tree")]) +
+  labs(x = "Estimated percent tree cover",
+       title = "Data comparison for three potential outcome variables",
+       caption = "Based on 100,000 samples with no history of fire")
+
+ggsave(here(dir_figs, "unburned_outcome_compare.png"), p_unburn_compare, width = 8, height = 5, dpi = 300)
+
+
+```
+
+
+
+# Derived feature correlations
+
+We find that a single-year fit has the highest correlation across products, with generally higher R^2 values when averaging over a 3 year period than when using single years (see years from fire plot).
+
+Correlations drop some for tree cover loss between pre-and-post-fire, and are even lower for 3-10 year post-fire recovery values. This indicates that selection of tree cover product may make the biggest difference in identifying recovery trajectories, rather than when estimating immediate forest cover loss.
+
+The GAM-fit versions either only slightly improve derived feature correlation, or slightly decrease correlation.
+
+
+```{r}
+
+analyze_s <- d_s |>
+  filter(fire == 1) |>
+  filter(pt_id %in% sampl_ids)
+  collect() |>
+  setDT()
+
+# 6-yr prior fit
+
+l2 <- analyze_l |> filter(year_from_fire_index == -6)
+single_6 <- GGally::ggpairs(l2[, c("rap_tree", "vcf_tree", "scitcc_tree")]) +
+  labs(title = "Truly raw 6-yr prior value")
+
+single_6
+
+raw_6 <- GGally::ggpairs(analyze_s[, c("raw_avg_rap_tree_6_yr_pre_fire",
+                            "raw_avg_vcf_tree_6_yr_pre_fire",
+                            "raw_avg_scitcc_tree_6_yr_pre_fire")]) +
+  labs(title = "3-yr-averaged 6 year fit")
+
+gam_6 <- GGally::ggpairs(analyze_s[, c("gam_rap_tree_pre6_fit",
+                            "gam_vcf_tree_pre6_fit",
+                            "gam_scitcc_tree_pre6_fit")]) +
+  labs(title = "GAM 6 year fit")
+
+combined_6 <- wrap_elements(ggmatrix_gtable(single_6)) + wrap_elements(ggmatrix_gtable(raw_6)) + wrap_elements(ggmatrix_gtable(gam_6))
+
+ggsave(here(dir_figs, "sixyearprefire_fit_compare.png"),
+       combined_6,
+       units = "px",
+       width = 6000,
+       height = 2500)
+
+raw_6_3 <- GGally::ggpairs(analyze_s[, c("raw_post_fire_rap_tree_difference_n6_3_yr",
+                            "raw_post_fire_vcf_tree_difference_n6_3_yr",
+                            "raw_post_fire_scitcc_tree_difference_n6_3_yr")]) +
+  labs(title = "Raw 6 to 3 year fit")
+
+
+gam_6_3 <- GGally::ggpairs(analyze_s[, c("gam_rap_tree_diff_pre6_to_p3",
+                            "gam_vcf_tree_diff_pre6_to_p3",
+                            "gam_scitcc_tree_diff_pre6_to_p3")])
+
+wrap_elements(ggmatrix_gtable(raw_6_3)) + wrap_elements(ggmatrix_gtable(gam_6_3))
+
+
+# gam
+
+
+
+raw_3_10 <- GGally::ggpairs(analyze_s[, c("raw_post_fire_rap_tree_increase_3_10_yr",
+                            "raw_post_fire_vcf_tree_increase_3_10_yr",
+                            "raw_post_fire_scitcc_tree_increase_3_10_yr")]) +
+  labs(title = "Raw 3 to 10 year fit")
+
+gam_3_10 <- GGally::ggpairs(analyze_s[, c("gam_rap_tree_diff_p3_to_p10",
+                            "gam_vcf_tree_diff_p3_to_p10",
+                            "gam_scitcc_tree_diff_p3_to_p10")]) +
+  labs(title = "GAM 3 to 10 year fit")
+
+wrap_elements(ggmatrix_gtable(raw_3_10)) + wrap_elements(ggmatrix_gtable(gam_3_10))
+
+
+```
+
+
+<button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#collapseOne">
+
+Click to see Session Information
+
+</button>
+
+:::: {#collapseOne .accordion-collapse .collapse}
+::: {}
+```{r sessionInfo}
+sessionInfo()
+```
+:::
+::::

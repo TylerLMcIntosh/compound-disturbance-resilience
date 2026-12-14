@@ -1,12 +1,12 @@
 # This code takes data exported from GDrive and prepares it for analyses
 
-
 # The code requires the following source files:
 # utils/functions.R
 # code/clean_prep_functions_v9.R
 
+# Operation in parallel used over 125GB RAM, but not more than 250GB. Took 1.63 hours.
 
-# 5.6 hours in series locally; much faster on Exosphere :) 
+# OLD: 5.6 hours in series locally
 
 
 rm(list = ls())
