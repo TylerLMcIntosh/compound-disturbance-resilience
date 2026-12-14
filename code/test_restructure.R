@@ -1,3 +1,9 @@
+# script for testing re-structure of estimation runner
+# We find that we get exactly equivalent results from the two approaches
+# move forward with re-structuring that makes sensitivity analyses easier
+
+
+
 # test_restructure.R
 # Matched regression test of the old explicit-spec runner and the new
 # base-spec runner (08_dydid_estimation2_v9.R, outcome-specific weighting).
@@ -798,3 +804,238 @@ print(comparison, n = Inf, width = Inf)
 if (!all(comparison$pass)) stop("Some equivalence checks failed; see comparison.csv.")
 message("All matched numerical checks passed. Results: ", dir_test)
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+# assess impact of removing early data ----
+
+min_event_times <- c(-15L, -10L)
+
+# Use the same specifications as the unrestricted new runner
+spec <- fit_specs[["primary"]]
+split <- "nfg_factor_clean"
+
+subsets <- subset_specs[[split]]
+weights <- weighting_specs[[split]][[spec$outcome]]
+objects <- make_fit_specs(spec, weights, split)
+
+truncated_results <- list()
+truncated_model_dirs <- list()
+truncated_timing <- list()
+
+for (min_event_time in min_event_times) {
+  
+  message("\n=== MINIMUM EVENT TIME: ", min_event_time, " ===")
+  
+  set.seed(seed)
+  gc()
+  
+  # Restrict early observations for treated units only.
+  # Retain the full time series for never-treated controls.
+  event_time_filter <- rlang::new_formula(
+    NULL,
+    rlang::expr(
+      fire == 0 |
+        (fire == 1 & year - FirstTreat >= !!min_event_time)
+    )
+  )
+  
+  # Combine with existing forest type and analysis population filters
+  truncated_subsets <- subsets |>
+    mutate(
+      data_filter = lapply(
+        data_filter,
+        function(f) combine_filters(f, event_time_filter)
+      )
+    )
+  
+  # Give each model a unique ID while retaining the same
+  # subset_id, group_id, and weights_col to reuse existing weights.
+  truncated_model <- objects$model |>
+    mutate(
+      model_id = paste0(model_id, "_min", abs(min_event_time))
+    )
+  
+  run_label <- paste0("min", abs(min_event_time))
+  
+  truncated_model_dirs[[run_label]] <- file.path(
+    dir_new,
+    "tables",
+    "by_run",
+    make_run_stub(
+      subsets$subset_id,
+      spec$outcome,
+      spec$group_id,
+      truncated_model$model_id
+    )
+  )
+  
+  # Run estimation using existing weights
+  start_time <- proc.time()[["elapsed"]]
+  
+  truncated_results[[run_label]] <- run_experiment(
+    dataset_spec          = dataset_spec,
+    analysis_subset_specs = truncated_subsets,
+    outcome_specs         = objects$outcome,
+    treatment_group_specs = objects$treatment,
+    model_specs           = truncated_model,
+    vcov_specs            = vcov_specs,
+    agg_specs             = agg_specs,
+    dir_out               = dir_new,
+    group_palette         = group_palette,
+    ci_level              = ci_level,
+    run_estimation        = TRUE,
+    run_descriptive       = run_descriptive,
+    descriptive_args      = list(
+      treated_year_var = "burn_year",
+      control_year_var = "mock_burn_year"
+    ),
+    skip_existing         = FALSE,
+    verbose_timing        = TRUE,
+    .progress             = TRUE
+  )
+  
+  elapsed <- proc.time()[["elapsed"]] - start_time
+  
+  check_results(
+    truncated_results[[run_label]],
+    paste("Truncated estimation:", min_event_time)
+  )
+  
+  truncated_timing[[run_label]] <- tibble::tibble(
+    min_event_time = min_event_time,
+    model_id = truncated_model$model_id,
+    elapsed_seconds = elapsed,
+    elapsed_minutes = elapsed / 60
+  )
+  
+  gc()
+}
+
+# Rebuild consolidated output tables
+rebuild_estimation_tables(dir_out = dir_new, write_csv = TRUE)
+
+if (run_descriptive) {
+  rebuild_descriptive_tables(dir_out = dir_new, write_csv = TRUE)
+}
+
+# Save estimation timings
+truncated_timing <- bind_rows(truncated_timing)
+
+readr::write_csv(
+  truncated_timing,
+  file.path(dir_test, "truncated_timing.csv")
+)
+
+print(truncated_timing)
+
+
+
+
+# Compare model sizes ----
+
+model_dirs <- c(
+  list(unrestricted = new_model_dir),
+  truncated_model_dirs
+)
+
+model_size_comparison <- purrr::imap_dfr(
+  model_dirs,
+  function(path, model_label) {
+    
+    coefs <- arrow::read_parquet(
+      file.path(path, "coef.parquet")
+    )
+    
+    groups <- arrow::read_parquet(
+      file.path(path, "dummy_group.parquet")
+    )
+    
+    n_coef <- n_distinct(coefs$term)
+    
+    tibble::tibble(
+      model = model_label,
+      n_rows = max(groups$n_rows_model_data),
+      n_coefficients = n_coef,
+      n_vcov_elements = as.double(n_coef)^2
+    )
+  }
+) |>
+  mutate(
+    pct_rows_removed = 100 * (
+      1 - n_rows / first(n_rows)
+    ),
+    pct_coef_removed = 100 * (
+      1 - n_coefficients / first(n_coefficients)
+    ),
+    pct_vcov_reduction = 100 * (
+      1 - n_vcov_elements / first(n_vcov_elements)
+    )
+  )
+
+print(model_size_comparison, width = Inf)
+
+readr::write_csv(
+  model_size_comparison,
+  file.path(dir_test, "model_size_comparison.csv")
+)
+
+
+
+
+# Compare aggregated event-study estimates ----
+
+truncation_comparison <- purrr::imap_dfr(
+  model_dirs,
+  function(path, model_label) {
+    
+    arrow::read_parquet(
+      file.path(path, "agg_event_study.parquet")
+    ) |>
+      mutate(
+        temporal_spec = model_label
+      )
+  }
+) |>
+  mutate(
+    temporal_spec = factor(
+      temporal_spec,
+      levels = c("unrestricted", "min15", "min10"),
+      labels = c("Unrestricted", "Minimum -15", "Minimum -10")
+    )
+  )
+
+ggplot(
+  truncation_comparison |>
+    filter(vcov_id == "cluster_pt"),
+  aes(
+    x = event_time,
+    y = estimate,
+    color = temporal_spec
+  )
+) +
+  geom_hline(yintercept = 0, color = "grey60") +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_line() +
+  geom_point(size = 1.5) +
+  facet_wrap(~ dummy_group) +
+  scale_color_manual(
+    values = c("black", "#0072B2", "#D55E00")
+  ) +
+  labs(
+    x = "Years relative to fire",
+    y = "Estimated treatment effect",
+    color = "Temporal restriction"
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")

@@ -68,11 +68,12 @@ thresholds_use_model_filter <- FALSE
 
 # 2. Scientific design ----
 
+# BASE MODEL SPECIFICATION
 base_spec <- list(
   outcome = "scitcc_tree",
   percentile = 90,
   threshold_population = "all_units",
-  threshold_scope = "universal",  # or "by_forest" (matches analysis split)
+  threshold_scope = "universal",  # or "by_forest"
   b_nm = "biotic_normscitcc_sum_n5_to_n1",
   d_nm = "spei1y_annual_sum_n5_to_n1",
   tv_drought = "spei1y_annual",
@@ -118,6 +119,7 @@ sensitivity_specs <- list(
   ),
   no_tv_drought = list(tv_drought = NA_character_)
 )
+
 fit_specs <- c(list(primary = base_spec), lapply(sensitivity_specs, function(x) {
   stopifnot(all(names(x) %in% names(base_spec)))
   utils::modifyList(base_spec, x, keep.null = TRUE)
@@ -200,14 +202,14 @@ agg_specs <- list(
         mutate(event_time = as.integer(stringr::str_extract(group_1, "-?[0-9]+")),
                cohort = as.integer(group_2), dummy_group = group_3,
                cohort_bin = case_when(
-                 cohort >= 2002 & cohort <= 2011 ~ "early",
-                 cohort >= 2012 & cohort <= 2021 ~ "late",
+                 cohort >= 2002 & cohort <= 2013 ~ "early",
+                 cohort >= 2014 & cohort <= 2025 ~ "late",
                  TRUE ~ NA_character_
                )) |>
         filter(!is.na(cohort_bin)) |>
         select(term, event_time, cohort_bin, dummy_group)
     },
-    label = "Event study by cohort bin (early 2002-2011 / late 2012-2021)"
+    label = "Event study by cohort bin (early 2002-2013 / late 2014-2025)"
   )
 )
 
