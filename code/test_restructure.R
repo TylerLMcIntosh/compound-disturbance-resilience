@@ -2,6 +2,15 @@
 # We find that we get exactly equivalent results from the two approaches
 # move forward with re-structuring that makes sensitivity analyses easier
 
+# when we assess the effect of removing data from very far pre-fire (e.g. more than 10-15 years pre-fire),
+# we find that estimated coefficients in our test data do not change,
+# while SE estimates change by 0.001 or less
+
+# This suggests that restricting the data can increase computational efficiency while maintaining
+# robust estimates. 
+# In our test case of lodgepole pine forests, min15 reduced coeffiecients estimated by 14.4% and the covariance elements by 26.6%
+# while min10 reduced coefficients by 27% and vcov elements by 46.8%
+# reducing peak computational needs dramatically
 
 
 # test_restructure.R
@@ -115,7 +124,7 @@ vcov_specs <- tibble::tibble(
 if (!all_vcov) vcov_specs <- filter(vcov_specs, vcov_id == "cluster_pt")
 
 agg_specs <- list(
-
+  
   # Standard event study: cohort-averaged ATT per event_time x dummy_group.
   # Primary aggregation for pre-trend tests, ATT windows, and pairwise comparisons.
   make_agg_spec(
@@ -131,7 +140,7 @@ agg_specs <- list(
     },
     label = "Cohort-averaged event study by dummy group"
   ),
-
+  
   # Cohort-bin event study: same estimates further stratified by cohort bin.
   # Script 3 subsets by cohort_bin to run cohort-stratified inference.
   # Adjust min/max cohort years to match your data.
@@ -155,7 +164,7 @@ agg_specs <- list(
     },
     label = "Event study by cohort bin (early 2002-2011 / late 2012-2021) and dummy group"
   )
-
+  
 )
 
 group_palette <- c(cd_f = "#E69F00", cd_bf = "#56B4E9",
@@ -213,14 +222,14 @@ check_outputs <- function(dir_out, model_dir) {
 # Only the original fixed thresholds are replaced by universal quantiles.
 
 set_cd_groups <- function(df,
-                           group_col,
-                           b_nm,
-                           d_nm,
-                           b_threshold,
-                           d_threshold,
-                           dummy_cols      = c("cd_f", "cd_bf", "cd_df", "cd_bdf"),
-                           include_control = FALSE) {
-
+                          group_col,
+                          b_nm,
+                          d_nm,
+                          b_threshold,
+                          d_threshold,
+                          dummy_cols      = c("cd_f", "cd_bf", "cd_df", "cd_bdf"),
+                          include_control = FALSE) {
+  
   if (d_threshold < 0) {
     df_new <- df |>
       dplyr::mutate(
@@ -246,11 +255,11 @@ set_cd_groups <- function(df,
         )
       )
   }
-
+  
   # f as reference level for WeightIt factor
   df_new <- df_new |>
     dplyr::mutate("{group_col}" := relevel(factor(.data[[group_col]]), ref = "f"))
-
+  
   # binary dummies for feols; NAs become 0 (control units get 0 for all dummies)
   level_names <- c("f", "bf", "df", "bdf")
   for (i in seq_along(dummy_cols)) {
@@ -260,7 +269,7 @@ set_cd_groups <- function(df,
       0L
     )
   }
-
+  
   df_new
 }
 
@@ -304,14 +313,14 @@ old_groups <- old_classifier(lodgepole_units, "cd_group", b_nm, d_nm,
                              old_b_threshold, old_d_threshold, include_control = TRUE) |>
   select(pt_id, cd_group, all_of(dummy_cols))
 readr::write_csv(tibble::tibble(b_nm, d_nm, percentile,
-                               b_threshold = old_b_threshold,
-                               d_threshold = old_d_threshold,
-                               n_reference = nrow(short_data)),
+                                b_threshold = old_b_threshold,
+                                d_threshold = old_d_threshold,
+                                n_reference = nrow(short_data)),
                  file.path(dir_old, "thresholds.csv"))
 arrow::write_parquet(old_groups, file.path(dir_old, "cd_groups.parquet"))
 old_counts <- old_groups |>
   mutate(cd_group = factor(coalesce(as.character(cd_group), "unclassified"),
-                          levels = c("f", "bf", "df", "bdf", "control", "unclassified"))) |>
+                           levels = c("f", "bf", "df", "bdf", "control", "unclassified"))) |>
   count(cd_group, name = "n_units", .drop = FALSE)
 readr::write_csv(old_counts, file.path(dir_old, "cd_group_count.csv"))
 old_model_dir <- file.path(dir_old, "tables", "by_run", make_run_stub(
@@ -482,7 +491,7 @@ make_fit_specs <- function(spec, weights, split_col) {
     stopifnot(nrow(threshold) == 1L)
   }
   stopifnot(nrow(weights) == 1L)
-
+  
   group_args <- list(b_nm = spec$b_nm, d_nm = spec$d_nm,
                      b_threshold = threshold$b_threshold,
                      d_threshold = threshold$d_threshold,
@@ -556,7 +565,7 @@ analysis_lookup <- bind_rows(lapply(names(subset_specs), function(split) {
       is_independent <- analysis_id == "independence"
       plot_vcov <- if (is_independent) primary_vcov_id else variant_vcov
       comparison <- if (is_independent) "independent_groups" else "full_covariance"
-
+      
       subset_specs[[split]] |>
         transmute(
           subset_id, split_col = .env$split,
@@ -604,14 +613,14 @@ cd_counts_by_treatment <- bind_rows(lapply(seq_len(nrow(all_subsets)), function(
   subset_spec <- subset_specs[[split]] |>
     filter(subset_id == .env$id)
   stopifnot(nrow(subset_spec) == 1L)
-
+  
   # Same eligible population as the pipeline, including unburned controls.
   units <- short_data |>
     filter(!!rlang::f_rhs(subset_spec$data_filter[[1]]))
   treatments <- count_specs |>
     filter(subset_id == .env$id)
   stopifnot(!anyDuplicated(treatments$group_id))
-
+  
   bind_rows(lapply(seq_len(nrow(treatments)), function(j) {
     tr <- treatments[j, ]
     classified <- set_cd_groups(
@@ -620,7 +629,7 @@ cd_counts_by_treatment <- bind_rows(lapply(seq_len(nrow(all_subsets)), function(
       b_threshold = tr$b_threshold[[1]], d_threshold = tr$d_threshold[[1]],
       dummy_cols = dummy_cols, include_control = TRUE
     )
-
+    
     # Keep unclassified burned units visible rather than silently dropping
     # them. Explicit levels also retain groups with zero observations.
     cd_group <- as.character(classified$cd_group)
@@ -628,7 +637,7 @@ cd_counts_by_treatment <- bind_rows(lapply(seq_len(nrow(all_subsets)), function(
     n <- as.integer(table(factor(cd_group, levels = cd_levels)))
     stopifnot(sum(n) == nrow(units),
               n[cd_levels == "control"] == sum(units$fire == 0))
-
+    
     tibble::tibble(
       subset_id = id,
       group_id = tr$group_id[[1]],
@@ -779,7 +788,7 @@ for (a in agg_specs) {
     stopifnot(!anyDuplicated(x$groups$key), !anyDuplicated(y$groups$key))
     key_ok <- setequal(x$groups$key, y$groups$key)
     checks <- c(checks, list(tibble::tibble(check = paste0(filename, ": keys"),
-                                           pass = key_ok, detail = if (key_ok) "OK" else "Different aggregation keys")))
+                                            pass = key_ok, detail = if (key_ok) "OK" else "Different aggregation keys")))
     if (!key_ok) next
     j <- match(x$groups$key, y$groups$key)
     checks <- c(checks, list(
@@ -792,14 +801,14 @@ if (run_descriptive) {
   old_desc <- file.path(dir_old, "descriptive", "by_run", basename(old_model_dir), "event_time_trajectory.parquet")
   new_desc <- file.path(dir_new, "descriptive", "by_run", basename(new_model_dir), "event_time_trajectory.parquet")
   checks <- c(checks, list(compare_table("descriptive trajectories", arrow::read_parquet(old_desc),
-    arrow::read_parquet(new_desc), c("dummy_group", "series", "event_time"),
-    c("mean_outcome", "sd_outcome", "n_rows", "n_ptids", "n_fireids"),
-    exact = c("n_rows", "n_ptids", "n_fireids"))))
+                                         arrow::read_parquet(new_desc), c("dummy_group", "series", "event_time"),
+                                         c("mean_outcome", "sd_outcome", "n_rows", "n_ptids", "n_fireids"),
+                                         exact = c("n_rows", "n_ptids", "n_fireids"))))
 }
 comparison <- bind_rows(checks)
 readr::write_csv(comparison, file.path(dir_test, "comparison.csv"))
 readr::write_csv(tibble::tibble(runner = c("old", "new"),
-  elapsed_seconds = c(old_elapsed, new_elapsed)), file.path(dir_test, "timing.csv"))
+                                elapsed_seconds = c(old_elapsed, new_elapsed)), file.path(dir_test, "timing.csv"))
 print(comparison, n = Inf, width = Inf)
 if (!all(comparison$pass)) stop("Some equivalence checks failed; see comparison.csv.")
 message("All matched numerical checks passed. Results: ", dir_test)
@@ -988,7 +997,7 @@ print(model_size_comparison, width = Inf)
 
 readr::write_csv(
   model_size_comparison,
-  file.path(dir_test, "model_size_comparison.csv")
+  file.path(dir_test, "truncated_model_size_comparison.csv")
 )
 
 
@@ -1036,11 +1045,16 @@ ggplot(
   labs(
     x = "Years relative to fire",
     y = "Estimated treatment effect",
-    color = "Temporal restriction"
+    color = "Temporal restriction",
+    title = "Lodgepole pine group"
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
 
+ggsave(file.path(dir_test, "truncated_model_result_comparison.png"),
+       units = "px",
+       width = 2000,
+       height = 2000)
 
 
 # Compare coefficients and standard errors across temporal specifications ----
@@ -1084,6 +1098,15 @@ View(coef_comparison)
 
 coef_comparison_summary <- coef_comparison |>
   filter(event_time >= 0) |>
+  mutate(
+    # Differences in coefficient estimates
+    min15_coef_diff = min15_estimate - unrestricted_estimate,
+    min10_coef_diff = min10_estimate - unrestricted_estimate,
+    
+    # Percentage changes in standard errors
+    min15_se_pct_change = 100 * (min15_se / unrestricted_se - 1),
+    min10_se_pct_change = 100 * (min10_se / unrestricted_se - 1)
+  ) |>
   group_by(dummy_group) |>
   summarise(
     # Mean absolute change in coefficients
@@ -1098,7 +1121,27 @@ coef_comparison_summary <- coef_comparison |>
     min15_mean_se_pct = mean(min15_se_pct_change, na.rm = TRUE),
     min10_mean_se_pct = mean(min10_se_pct_change, na.rm = TRUE),
     
+    min15_mean_abs_se_diff = mean(
+      abs(min15_se - unrestricted_se), na.rm = TRUE
+    ),
+    min10_mean_abs_se_diff = mean(
+      abs(min10_se - unrestricted_se), na.rm = TRUE
+    ),
+    
     .groups = "drop"
   )
 
-print(coef_comparison_summary, width = Inf)
+print(coef_comparison_summary, n = Inf, width = Inf)
+
+readr::write_csv(
+  coef_comparison_summary,
+  file.path(dir_test, "truncated_model_coef_comparison.csv")
+)
+
+
+
+
+
+
+
+

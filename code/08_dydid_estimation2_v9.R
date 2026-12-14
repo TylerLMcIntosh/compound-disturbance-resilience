@@ -48,7 +48,7 @@ dir_ensure_local(dir_results)
 # Execution controls (do not change the scientific design).
 # "all" = both forest classifications; "small" = ordinary detailed groups;
 # "large" = large detailed groups + broad types; "broad" / "detailed" also valid.
-subset_batch <- "all"
+subset_batch <- "small"
 fit_ids_to_run <- NULL      # NULL = all fits; e.g. c("primary", "p80")
 subset_ids_to_run <- NULL   # NULL = all subsets in the selected batch
 preview_only <- TRUE       # TRUE writes design, thresholds and group counts; no fits
@@ -58,7 +58,8 @@ run_descriptive_sensitivity <- FALSE
 
 # Keep the model population filter from the supplied runner.
 analysis_portion <- 1:15
-min_event_time <- -15L
+min_event_time <- -13L #we find that values of -15 to -10 do not change test results, while reducing computation needs significantly
+                        # this selection gives us 7 years of pre-CD time to use for parallel trends, about 1/3 the post-event trend time we analyze
 min_nfg_units <- 10000L
 large_nfg <- c("fir_spruce_mountain_hemlock", "douglas_fir")
 # FALSE: reference population = all units in the full short dataset.
@@ -89,7 +90,7 @@ sensitivity_specs <- list(
   outcome_vcf = list(outcome = "vcf_tree"),
   outcome_rap = list(outcome = "rap_tree"),
   p80 = list(percentile = 80, group_id = "sixyr_spei1y_p80_all"),
-  p95 = list(percentile = 95, group_id = "sixyr_spei1y_p95_all"),
+  #p95 = list(percentile = 95, group_id = "sixyr_spei1y_p95_all"),
 
   # For each percentile, compare universal vs forest-specific thresholds.
   # Grouping follows the model split: broad forest type or detailed forest type.
@@ -100,10 +101,10 @@ sensitivity_specs <- list(
     percentile = 80, threshold_scope = "by_forest",
     group_id = "sixyr_spei1y_p80_all_by_forest"
   ),
-  p95_by_forest = list(
-    percentile = 95, threshold_scope = "by_forest",
-    group_id = "sixyr_spei1y_p95_all_by_forest"
-  ),
+  # p95_by_forest = list(
+  #   percentile = 95, threshold_scope = "by_forest",
+  #   group_id = "sixyr_spei1y_p95_all_by_forest"
+  # ),
 
   fire_only_thresholds = list(
     threshold_population = "fire_only", group_id = "sixyr_spei1y_p90_fire"
@@ -828,3 +829,7 @@ if (!preview_only) {
   message("Next: point Script 09 at ", dir_results,
           " and source weight_dydid_pipeline_v9.R; inference methods are unchanged.")
 }
+
+
+
+
