@@ -14,7 +14,7 @@
 # 1. Shared setup and test settings ----
 required_pkgs <- c("here", "dplyr", "tidyr", "purrr", "tibble", "stringr",
                    "readr", "arrow", "fixest", "WeightIt", "cobalt", "ggplot2",
-                   "glue", "rlang", "jsonlite")
+                   "glue", "rlang", "jsonlite", "ggplot")
 missing_pkgs <- required_pkgs[!vapply(required_pkgs, requireNamespace,
                                       logical(1), quietly = TRUE)]
 if (length(missing_pkgs)) stop("Install: ", paste(missing_pkgs, collapse = ", "))
@@ -818,6 +818,7 @@ message("All matched numerical checks passed. Results: ", dir_test)
 
 
 # assess impact of removing early data ----
+# earlier models maxed ram at about 85gb; -15 looks like rolling at 75?
 
 min_event_times <- c(-15L, -10L)
 
@@ -1039,3 +1040,65 @@ ggplot(
   ) +
   theme_bw() +
   theme(legend.position = "bottom")
+
+
+
+# Compare coefficients and standard errors across temporal specifications ----
+
+vcov_to_compare <- "cluster_pt"
+
+coef_comparison <- purrr::imap_dfr(
+  model_dirs,
+  function(path, model_label) {
+    
+    obj <- readRDS(
+      file.path(
+        path,
+        paste0("agg_event_study__", vcov_to_compare, ".rds")
+      )
+    )
+    
+    obj$groups |>
+      transmute(
+        dummy_group,
+        event_time,
+        model = model_label,
+        estimate = as.numeric(obj$coef),
+        se = sqrt(diag(obj$vcov))
+      )
+  }
+) |>
+  tidyr::pivot_wider(
+    id_cols = c(dummy_group, event_time),
+    names_from = model,
+    values_from = c(estimate, se),
+    names_glue = "{model}_{.value}",
+    names_vary = "slowest"
+  ) |>
+  arrange(dummy_group, event_time)
+
+print(coef_comparison, n = Inf, width = Inf)
+
+View(coef_comparison)
+
+
+coef_comparison_summary <- coef_comparison |>
+  filter(event_time >= 0) |>
+  group_by(dummy_group) |>
+  summarise(
+    # Mean absolute change in coefficients
+    min15_mean_abs_diff = mean(abs(min15_coef_diff), na.rm = TRUE),
+    min10_mean_abs_diff = mean(abs(min10_coef_diff), na.rm = TRUE),
+    
+    # Maximum absolute change in coefficients
+    min15_max_abs_diff = max(abs(min15_coef_diff), na.rm = TRUE),
+    min10_max_abs_diff = max(abs(min10_coef_diff), na.rm = TRUE),
+    
+    # Mean percentage change in standard errors
+    min15_mean_se_pct = mean(min15_se_pct_change, na.rm = TRUE),
+    min10_mean_se_pct = mean(min10_se_pct_change, na.rm = TRUE),
+    
+    .groups = "drop"
+  )
+
+print(coef_comparison_summary, width = Inf)
