@@ -707,9 +707,25 @@ new_elapsed <- proc.time()[["elapsed"]] - new_start
 # Match by semantic keys rather than assuming table/coef order is the same.
 # Compare complete aggregated covariance matrices, not just marginal SEs.
 compare_values <- function(label, a, b, tol = tolerance) {
-  check <- all.equal(a, b, tolerance = tol, check.attributes = FALSE)
-  tibble::tibble(check = label, pass = isTRUE(check),
-                 detail = if (isTRUE(check)) "OK" else paste(check, collapse = "; "))
+  
+  comparison_result <- all.equal(
+    a,
+    b,
+    tolerance = tol,
+    check.attributes = FALSE
+  )
+  
+  passed <- isTRUE(comparison_result)
+  
+  tibble::tibble(
+    check = label,
+    pass = passed,
+    detail = if (passed) {
+      "OK"
+    } else {
+      paste(comparison_result, collapse = "; ")
+    }
+  )
 }
 compare_table <- function(label, a, b, keys, values, exact = character()) {
   a <- a |> select(all_of(c(keys, values))) |> arrange(across(all_of(keys)))
