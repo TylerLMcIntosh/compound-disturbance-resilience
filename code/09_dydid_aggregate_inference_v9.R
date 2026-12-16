@@ -28,7 +28,6 @@ rm(list = ls())
 
 if (!requireNamespace("here", quietly = TRUE)) install.packages("here")
 library(here)
-here::i_am("code/07_dydid_aggregate_inference_v8.R")
 
 required_pkgs <- c("dplyr", "readr", "purrr", "tibble", "stringr", "arrow", "glue", "here")
 missing_pkgs  <- required_pkgs[!vapply(required_pkgs, requireNamespace, logical(1), quietly = TRUE)]
@@ -38,15 +37,15 @@ library(dplyr); library(readr); library(purrr); library(tibble)
 library(stringr); library(arrow); library(glue)
 
 source(here::here("code", "sunab_aggregate_vcov.R"))
-source(here::here("code", "weight_dydid_pipeline_v7.R"))
+source(here::here("code", "weight_dydid_pipeline_v9.R"))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 1. Configuration ----
 # ══════════════════════════════════════════════════════════════════════════════
 
-run_name    <- "GEE_resilience_v7_operational_ss500_ts50000"
-version     <- "v8"
+run_name    <- "GEE_resilience_v9_operational_ss500_ts50000"
+version     <- "v9"
 dir_results <- here::here("results-exo", version)
 dir_infout  <- file.path(dir_results, "tables", "inference", "all")
 dir.create(dir_infout, recursive = TRUE, showWarnings = FALSE)
@@ -67,6 +66,12 @@ cohortgroup_agg_col  <- "cohort_bin"          # column in groups tibble identify
 cohortgroup_spec_ids <- c("early", "late")    # expected values of cohort_bin
 
 
+# automatically set pre-trend width to the number of years retained pre-cd period
+design <- readRDS(
+  file.path(dir_results, "analysis_design", "analysis_design.rds")
+)
+
+set_pretrend_width <- abs(design$min_event_time - (-6L))
 
 
 # Post-treatment windows
@@ -88,12 +93,12 @@ comparison_pairs <- list(
 
 # Multi-comparison sets (index 1 + index 2 compared to index 3)
 
-multi_comparison_sets <- list(
-  c("cd_f", "cd_b", "cd_bf"),
-  c("cd_f", "cd_d", "cd_df"),
-  c("cd_f", "cd_bd", "cd_bdf")
-)
-
+# multi_comparison_sets <- list(
+#   c("cd_f", "cd_b", "cd_bf"),
+#   c("cd_f", "cd_d", "cd_df"),
+#   c("cd_f", "cd_bd", "cd_bdf")
+# )
+multi_comparison_sets <- NULL
 
 # Baseline-adjusted pairs: (group_a[window] - group_a[t=-1]) vs group_b[window]
 # Mirrors comparison_pairs by default; add extended-group pairs here if needed
@@ -203,7 +208,7 @@ run_one_inference <- function(run_spec_file,
                               cohortgroup_agg_id,
                               cohortgroup_agg_col,
                               cohortgroup_spec_ids,
-                              pretrend_width = 9L,
+                              pretrend_width,
                               posttreatment_window_specs,
                               comparison_pairs,
                               multi_comparison_sets = NULL,
@@ -441,7 +446,7 @@ inference_results <- purrr::map(run_spec_files, function(f) {
       cohortgroup_agg_id        = cohortgroup_agg_id,
       cohortgroup_agg_col       = cohortgroup_agg_col,
       cohortgroup_spec_ids      = cohortgroup_spec_ids,
-      pretrend_width            = 9L,
+      pretrend_width            = set_pretrend_width,
       posttreatment_window_specs = posttreatment_window_specs,
       comparison_pairs          = comparison_pairs,
       multi_comparison_sets         = multi_comparison_sets,

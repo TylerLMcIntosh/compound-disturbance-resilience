@@ -497,12 +497,22 @@ run_one_weighting <- function(short_data_source, data_filter, dataset_spec,
 
   love_p <- cobalt::love.plot(w_out, stats = "mean.diffs", abs = TRUE, pairwise = TRUE,
                                thresholds = c(m = 0.1), var.order = "unadjusted", stars = "raw") +
+    ggplot2::geom_vline(
+      xintercept = 0.2,
+      linetype = "dashed",
+      color = "grey50"
+    ) +
     ggplot2::labs(title = glue::glue("{subset_id} | {group_id} | {weighting_id} ({method}, {estimand})"))
   ggplot2::ggsave(love_plot_file, plot = love_p, width = 2500, height = 2000, units = "px", bg = "white")
 
   love_p_fp <- cobalt::love.plot(w_out, stats = "mean.diffs", abs = TRUE, pairwise = TRUE,
                                   thresholds = c(m = 0.1), var.order = "unadjusted", stars = "raw",
                                   which.treat = .all) +
+    ggplot2::geom_vline(
+      xintercept = 0.2,
+      linetype = "dashed",
+      color = "grey50"
+    ) +
     ggplot2::labs(title = glue::glue("{subset_id} | {group_id} | {weighting_id} ({method}, {estimand})"))
   ggplot2::ggsave(love_plot_fullpairwise_file, plot = love_p_fp, width = 5000, height = 2000, units = "px", bg = "white")
 

@@ -6,6 +6,8 @@
 # group of the corresponding analysis split. No panel-based quantiles are used.
 # No extended (non-fire) treatment definitions are included.
 
+# started 3:17 12/14 on 250gb machine; 'small'; 1:20 analysis set
+
 # 1. Setup and run settings ----
 
 required_pkgs <- c(
@@ -507,17 +509,284 @@ design <- list(
   })
 )
 
+
+
+# Protect existing analyses while permitting additive changes ----
+
 design_file <- file.path(metadata_dir, "analysis_design.rds")
-if (file.exists(design_file)) {
-  if (!identical(readRDS(design_file), design)) {
-    stop("Analysis design changed. Use a new results version before fitting.")
+
+
+# Check that all existing named specifications are unchanged.
+# New named specifications are allowed.
+
+check_additive_list <- function(old, new, label) {
+  
+  removed <- setdiff(names(old), names(new))
+  
+  if (length(removed) > 0) {
+    stop(
+      label, ": existing specifications removed: ",
+      paste(removed, collapse = ", ")
+    )
   }
-} else {
-  if (any(dir.exists(file.path(dir_results, c("weights/by_run", "tables/by_run"))))) {
-    stop("Existing pipeline outputs without a matching design record. Use a fresh results version.")
+  
+  for (nm in names(old)) {
+    if (!identical(old[[nm]], new[[nm]])) {
+      stop(
+        label, ": existing specification changed: ", nm,
+        ". Use a new results version."
+      )
+    }
   }
-  saveRDS(design, design_file)
+  
+  invisible(TRUE)
 }
+
+
+# Compare previous and proposed analysis designs.
+
+check_additive_design <- function(old, new) {
+  
+  # These components are allowed to grow.
+  extensible_fields <- c(
+    "fit_specs",
+    "lookup",
+    "weighting_formulas"
+  )
+  
+  # Require the same overall metadata structure.
+  if (!setequal(names(old), names(new))) {
+    stop("Analysis design metadata structure changed.")
+  }
+  
+  # All other design settings must remain identical.
+  fixed_fields <- setdiff(names(old), extensible_fields)
+  
+  for (nm in fixed_fields) {
+    if (!identical(old[[nm]], new[[nm]])) {
+      stop(
+        "Existing design setting changed: ", nm,
+        ". Use a new results version."
+      )
+    }
+  }
+  
+  
+  # 1. Existing scientific fit specifications must be unchanged.
+  
+  check_additive_list(
+    old = old$fit_specs,
+    new = new$fit_specs,
+    label = "Fit specifications"
+  )
+  
+  
+  # 2. Existing weighting specifications must be unchanged.
+  # New outcome-specific weighting specifications are allowed.
+  
+  removed_splits <- setdiff(
+    names(old$weighting_formulas),
+    names(new$weighting_formulas)
+  )
+  
+  if (length(removed_splits) > 0) {
+    stop("Existing weighting splits removed.")
+  }
+  
+  for (split in names(old$weighting_formulas)) {
+    
+    check_additive_list(
+      old = old$weighting_formulas[[split]],
+      new = new$weighting_formulas[[split]],
+      label = paste("Weighting specifications:", split)
+    )
+    
+  }
+  
+  
+  # 3. Existing analysis lookup rows must be unchanged.
+  # Match by run_id and vcov_id rather than row position.
+  
+  old_lookup <- old$lookup
+  new_lookup <- new$lookup
+  
+  if (!identical(names(old_lookup), names(new_lookup))) {
+    stop("Analysis lookup columns changed.")
+  }
+  
+  old_keys <- paste(
+    old_lookup$run_id,
+    old_lookup$vcov_id,
+    sep = "__"
+  )
+  
+  new_keys <- paste(
+    new_lookup$run_id,
+    new_lookup$vcov_id,
+    sep = "__"
+  )
+  
+  if (anyDuplicated(old_keys) || anyDuplicated(new_keys)) {
+    stop("Duplicated analysis lookup keys.")
+  }
+  
+  matched_rows <- match(old_keys, new_keys)
+  
+  if (anyNA(matched_rows)) {
+    stop(
+      "Existing analyses removed: ",
+      paste(old_keys[is.na(matched_rows)], collapse = ", ")
+    )
+  }
+  
+  # Align the new lookup to the original lookup order.
+  # This permits new rows to be inserted anywhere.
+  
+  new_existing <- new_lookup[matched_rows, , drop = FALSE]
+  
+  if (!identical(as.list(old_lookup), as.list(new_existing))) {
+    
+    changed_cols <- names(old_lookup)[
+      !vapply(
+        names(old_lookup),
+        function(nm) {
+          identical(
+            old_lookup[[nm]],
+            new_existing[[nm]]
+          )
+        },
+        logical(1)
+      )
+    ]
+    
+    stop(
+      "Existing analysis lookup values changed in: ",
+      paste(changed_cols, collapse = ", "),
+      ". Use a new results version."
+    )
+  }
+  
+  
+  # 4. Identify newly added analyses.
+  
+  added_lookup <- new_lookup[
+    !new_keys %in% old_keys, ,
+    drop = FALSE
+  ]
+  
+  # Prevent adding new covariance estimators to existing model IDs.
+  # These require special handling because cached model runs
+  # would otherwise be skipped.
+  
+  reused_run_ids <- intersect(
+    added_lookup$run_id,
+    old_lookup$run_id
+  )
+  
+  if (length(reused_run_ids) > 0) {
+    stop(
+      "New analyses reuse existing model run IDs. ",
+      "Adding covariance estimators to cached models ",
+      "requires a separate refit strategy."
+    )
+  }
+  
+  
+  # 5. Report additive changes.
+  
+  added_fits <- setdiff(
+    names(new$fit_specs),
+    names(old$fit_specs)
+  )
+  
+  message("Existing analysis design is compatible.")
+  message("New fit specifications: ", length(added_fits))
+  message("New model runs: ", n_distinct(added_lookup$run_id))
+  message("New analysis variants: ", nrow(added_lookup))
+  
+  if (length(added_fits) > 0) {
+    message(
+      "Added fit IDs: ",
+      paste(added_fits, collapse = ", ")
+    )
+  }
+  
+  invisible(TRUE)
+}
+
+
+# Check against saved analysis design ----
+
+if (file.exists(design_file)) {
+  
+  old_design <- readRDS(design_file)
+  
+  if (identical(old_design, design)) {
+    
+    message("Analysis design unchanged.")
+    
+  } else {
+    
+    # Stop if any previous specification has changed.
+    check_additive_design(old_design, design)
+    
+    # Archive the previous design before updating it.
+    archive_dir <- file.path(metadata_dir, "design_history")
+    dir_ensure_local(archive_dir)
+    
+    archive_file <- tempfile(
+      pattern = paste0(
+        "analysis_design_",
+        format(Sys.time(), "%Y%m%d_%H%M%S"),
+        "_"
+      ),
+      tmpdir = archive_dir,
+      fileext = ".rds"
+    )
+    
+    if (!file.copy(design_file, archive_file)) {
+      stop("Could not archive previous analysis design.")
+    }
+    
+    # Write and replace the design record.
+    tmp_design_file <- tempfile(
+      pattern = "analysis_design_",
+      tmpdir = metadata_dir,
+      fileext = ".rds"
+    )
+    
+    saveRDS(design, tmp_design_file)
+    
+    if (!file.rename(tmp_design_file, design_file)) {
+      stop(
+        "Could not replace analysis design. ",
+        "Previous design archived at: ", archive_file
+      )
+    }
+    
+    message("Expanded analysis design saved.")
+    message("Previous design archived at: ", archive_file)
+    
+  }
+  
+} else {
+  
+  # Retain protection against undocumented existing results.
+  if (any(dir.exists(file.path(
+    dir_results,
+    c("weights/by_run", "tables/by_run")
+  )))) {
+    stop(
+      "Existing pipeline outputs without a matching design record. ",
+      "Use a fresh results version."
+    )
+  }
+  
+  saveRDS(design, design_file)
+  
+}
+
+
 readr::write_csv(threshold_table, file.path(metadata_dir, "thresholds.csv"))
 saveRDS(threshold_table, file.path(metadata_dir, "thresholds.rds"))
 readr::write_csv(analysis_lookup, file.path(metadata_dir, "analysis_lookup.csv"))

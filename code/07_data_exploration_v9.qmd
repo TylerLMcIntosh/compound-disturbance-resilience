@@ -6,6 +6,10 @@ editor: visual
 
 # Setup for analysis
 
+
+# NOTE - RE-RUN NOW AZ IS GOOD
+
+
 This script performs descriptive data analysis and visualization on data from 06_prep_clean_data_vX.
 
 Includes:
@@ -75,8 +79,8 @@ set.seed(seed)
 d_s <- open_dataset(here(dir_derived, "parquet_short"), format = "parquet") |>
   collect()
 
-d_l <- open_dataset(here(dir_derived, "parquet_long"), format = "parquet") |>
-  names()
+# d_l <- open_dataset(here(dir_derived, "parquet_long"), format = "parquet") |>
+#   names()
 
 
 # x <- arrow::read_parquet(here(dir_derived, "parquet_short", "dats_short_aznmmtns.parquet"))

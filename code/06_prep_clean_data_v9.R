@@ -6,8 +6,6 @@
 
 # Operation in parallel used over 125GB RAM, but not more than 250GB. Took 1.63 hours.
 
-# OLD: 5.6 hours in series locally
-
 
 rm(list = ls())
 
