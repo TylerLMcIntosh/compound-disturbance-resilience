@@ -120,7 +120,15 @@ sensitivity_specs <- list(
     d_nm = "pdsi_annual_sum_n5_to_n1", tv_drought = "pdsi_annual",
     group_id = "sixyr_pdsi_p90_all"
   ),
-  no_tv_drought = list(tv_drought = NA_character_)
+  no_tv_drought = list(tv_drought = NA_character_),
+  
+  #rap-versions
+  rap_unweighted = list(outcome = "rap_tree", weighted = FALSE),
+  rap_drought_pdsi = list(outcome = "rap_tree", d_nm = "pdsi_annual_sum_n5_to_n1", tv_drought = "pdsi_annual",
+                          group_id = "sixyr_pdsi_p90_all"),
+  rap_no_tv_drought = list(outcome = "rap_tree", tv_drought = NA_character_),
+  rap_p90_by_forest = list(outcome = "rap_tree", threshold_scope = "by_forest", group_id = "sixyr_spei1y_p90_all_by_forest")
+  
 )
 
 fit_specs <- c(list(primary = base_spec), lapply(sensitivity_specs, function(x) {
