@@ -57,9 +57,10 @@ preview_only <- TRUE       # TRUE writes design, thresholds and group counts; no
 skip_existing <- TRUE
 run_descriptive_primary <- TRUE
 run_descriptive_sensitivity <- FALSE
+rebuild_merged_tables <- FALSE
 
 # Keep the model population filter from the supplied runner.
-analysis_portion <- 1:15
+analysis_portion <- 1:20
 min_event_time <- -13L #we find that values of -15 to -10 do not change test results, while reducing computation needs significantly
                         # this selection gives us 7 years of pre-CD time to use for parallel trends, about 1/3 the post-event trend time we analyze
 min_nfg_units <- 10000L
@@ -1087,24 +1088,26 @@ if (!preview_only) {
     }
   }
 
-  # 11. Rebuild the usual merged tables ----
-  if (length(list.files(file.path(dir_results, "weights", "by_run"),
-                        "^registry\\.parquet$", recursive = TRUE))) {
-    rebuild_weighting_tables(dir_out = dir_results, write_csv = TRUE)
+  if (rebuild_merged_tables) {
+    # 11. Rebuild the usual merged tables ----
+    if (length(list.files(file.path(dir_results, "weights", "by_run"),
+                          "^registry\\.parquet$", recursive = TRUE))) {
+      rebuild_weighting_tables(dir_out = dir_results, write_csv = TRUE)
+    }
+    if (length(list.files(file.path(dir_results, "tables", "by_run"),
+                          "^run_spec\\.rds$", recursive = TRUE))) {
+      rebuild_estimation_tables(dir_out = dir_results, write_csv = TRUE)
+    }
+    if (length(list.files(file.path(dir_results, "descriptive", "by_run"),
+                          "^registry\\.parquet$", recursive = TRUE))) {
+      rebuild_descriptive_tables(dir_out = dir_results, write_csv = TRUE)
+    }
+    # Do not rewrite registry paths while more fits are pending. If needed,
+    # call relativize_result_paths() only when preparing a copy for transfer.
+    message("Finished selected runs. Review pipeline warnings before inference.")
+    message("Next: point Script 09 at ", dir_results,
+            " and source weight_dydid_pipeline_v9.R; inference methods are unchanged.")
   }
-  if (length(list.files(file.path(dir_results, "tables", "by_run"),
-                        "^run_spec\\.rds$", recursive = TRUE))) {
-    rebuild_estimation_tables(dir_out = dir_results, write_csv = TRUE)
-  }
-  if (length(list.files(file.path(dir_results, "descriptive", "by_run"),
-                        "^registry\\.parquet$", recursive = TRUE))) {
-    rebuild_descriptive_tables(dir_out = dir_results, write_csv = TRUE)
-  }
-  # Do not rewrite registry paths while more fits are pending. If needed,
-  # call relativize_result_paths() only when preparing a copy for transfer.
-  message("Finished selected runs. Review pipeline warnings before inference.")
-  message("Next: point Script 09 at ", dir_results,
-          " and source weight_dydid_pipeline_v9.R; inference methods are unchanged.")
 }
 
 
